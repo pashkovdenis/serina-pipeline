@@ -16,6 +16,7 @@ using Serina.Semantic.Ai.Pipelines.SemanticKernel.Cache;
 using Serina.Semantic.Ai.Pipelines.Interfaces;
 using Serina.Semantic.Ai.Pipelines.SemanticKernel;
 using Serina.Semantic.Ai.Pipelines.SemanticKernel.Handlers;
+ 
 
 
 #pragma warning disable SKEXP0001
@@ -37,7 +38,7 @@ namespace Serina.Semantic.Ai.Pipelines.Utils
         private DelegatingHandler _delegateHandler;
         private int _limit;
         private string _name;
-
+         
         public bool _useLocalTextStore { get; set; }
 
 
@@ -189,13 +190,14 @@ namespace Serina.Semantic.Ai.Pipelines.Utils
             return this;
         }
 
-
-
-
-
+      
 
         public PipelineBuilder AttachKernel()
         {
+
+            
+
+
             var kernel = _kernelBuilder.Build();
 
             if (_useLocalTextStore)
@@ -277,7 +279,7 @@ namespace Serina.Semantic.Ai.Pipelines.Utils
             _kernelBuilder.AddOllamaTextEmbeddingGeneration(embedingModel, new Uri(endpoint));
 
             // Add memory store for caching purposes (e.g. in-memory, Redis, Azure Cosmos DB)
-            _kernelBuilder.Services.AddSingleton<IMemoryStore>(_ => new RedisMemoryStore(endpoint, vectorSize: 1536));
+           //_kernelBuilder.Services.AddSingleton<IMemoryStore>(_ => new RedisMemoryStore(endpoint, vectorSize: 1536));
 
             // Add text memory service that will be used to generate embeddings and query/store data. 
             _kernelBuilder.Services.AddSingleton<ISemanticTextMemory, SemanticTextMemory>();
@@ -365,6 +367,12 @@ namespace Serina.Semantic.Ai.Pipelines.Utils
         public PipelineBuilder AddConfig(object cfg)
         {
             Config = cfg;
+
+
+            if (Config != null)
+            {
+                Step.Configure(Config);
+            }
 
             return this;
         }

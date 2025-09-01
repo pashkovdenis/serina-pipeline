@@ -1,6 +1,7 @@
 ﻿using AutoGen;
 using AutoGen.Core;
 using AutoGen.SemanticKernel.Extension;
+using Microsoft.SemanticKernel;
 using Serina.Semantic.Ai.Pipelines.Interfaces;
 using Serina.Semantic.Ai.Pipelines.Models;
 using Serina.Semantic.Ai.Pipelines.SemanticKernel;
@@ -70,7 +71,12 @@ namespace Serina.Semantic.Ai.Pipeleine.Autogen.Example
             // create an transition.
 
             var agent1 = kernel.ToSemanticKernelAgent(name: "EventAgent",
-            systemMessage: "You are an assistant that detects dates, times, or calendar events in user messages. always finish with your name EventAgent"
+            systemMessage: "You are an assistant that detects dates, times, or calendar events in user messages. always finish with your name EventAgent",
+
+            settings: new Microsoft.SemanticKernel.PromptExecutionSettings
+            {
+                 FunctionChoiceBehavior = FunctionChoiceBehavior.Auto()
+            }
             );
 
             var agent2 = kernel.Clone().ToSemanticKernelAgent(name: "TodoAgent",
@@ -92,13 +98,16 @@ namespace Serina.Semantic.Ai.Pipeleine.Autogen.Example
                 .AddTransition(Transition.Create(agent1, agent2))
                 .AddTransition(Transition.Create(agent2, agent3))
                 .AddTransition(Transition.Create(agent3, user))
+                
                 .Build();
+
+            
 
             var config = new AutogenGroupChatConfig
             {
                 Chat = groupChatBuilder,
                 TerminationCode = "EOL",
-                MaxRound = 15
+                MaxRound = 20 
 
             };
 

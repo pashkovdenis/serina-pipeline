@@ -8,12 +8,10 @@ namespace Serina.Semantic.Ai.Pipelines.SemanticKernel.Reducers
     {
         private readonly int _maxPairCount;
 
-
         public PairedSlidingWindowReducer() : this(10)
         {
-
+             
         }
-
 
         public PairedSlidingWindowReducer(int maxPairCount)
         {

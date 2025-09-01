@@ -84,6 +84,7 @@ namespace Serina.Semantic.Ai.Pipelines.Steps.Chat
                 Chat = cfg.Chat;
                 TerminationCode = cfg.TerminationCode;
                 MaxRound = cfg.MaxRound;
+                 
                 return;
             }
 
