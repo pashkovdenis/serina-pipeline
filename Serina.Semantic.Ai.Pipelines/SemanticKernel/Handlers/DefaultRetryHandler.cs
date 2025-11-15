@@ -27,7 +27,34 @@ namespace Serina.Semantic.Ai.Pipelines.SemanticKernel.Handlers
             HttpStatusCode.InternalServerError
         };
 
-     
+        private readonly RateLimitBudget _budget = new();
+        private readonly SemaphoreSlim _gate = new(1, 1);
+
+        // быстрая эвристика: если нет своего токенайзера — возьми запасом
+        private int EstimateTokens(HttpRequestMessage req, (byte[]? Bytes, string? MediaType, IEnumerable<KeyValuePair<string, IEnumerable<string>>> Headers) buffered)
+        {
+            // 1) попробуй взять max_output_tokens из JSON
+            try
+            {
+                if (buffered.Bytes is { Length: > 0 } && buffered.MediaType?.Contains("json", StringComparison.OrdinalIgnoreCase) == true)
+                {
+                    var json = Encoding.UTF8.GetString(buffered.Bytes);
+                    if (json.Contains("max_output_tokens"))
+                    {
+                        var m = System.Text.RegularExpressions.Regex.Match(json, "\"max_output_tokens\"\\s*:\\s*(\\d+)");
+                        if (m.Success && int.TryParse(m.Groups[1].Value, out var mo)) return Math.Min(4096, Math.Max(256, mo)) + 256;
+                    }
+                }
+            }
+            catch { /* ignore */ }
+
+            // 2) fallback по длине промпта
+            var approxPrompt = buffered.Bytes?.Length ?? 0;
+            var approxInTokens = approxPrompt / 4; // грубо: 4 байта ~ 1 токен для англ. текста
+            return Math.Min(8192, Math.Max(256, approxInTokens + 512));
+        }
+
+
         // backoff с джиттером (без дикой экспоненты)
         static readonly Random _rng = new();
         static TimeSpan JitterBackoff(int attempt) // attempt: 1..N
@@ -70,27 +97,70 @@ namespace Serina.Semantic.Ai.Pipelines.SemanticKernel.Handlers
             _invoker = new HttpMessageInvoker(sockets, disposeHandler: true);
 
             var retry = Policy<HttpResponseMessage>
-                .Handle<HttpRequestException>()
-                .Or<TaskCanceledException>() // наши внутряние таймауты дадут TaskCanceledException
-                .OrResult(r => (int)r.StatusCode >= 400 || TransientCodes.Contains(r.StatusCode))
-                .WaitAndRetryAsync(
-                    retryCount: 6,
-                    sleepDurationProvider: attempt => JitterBackoff(attempt),
-                    onRetryAsync: async (outcome, delay, attempt, ctx) =>
-                    {
-                        var msg = outcome.Exception?.Message
-                                  ?? $"HTTP {(int)outcome.Result.StatusCode}";
-                        Console.WriteLine($"[Polly] Retry {attempt} in {delay.TotalSeconds:F1}s: {msg}");
-                        if (outcome.Result != null && outcome.Result.Content != null)
-                        {
-                            // полезно видеть, ЧТО вернулось при 5xx/429
-                            try { await LogFailureAsync(ctx["req"] as HttpRequestMessage, outcome.Result); } catch { }
-                        }
-                    });
+                                  .Handle<HttpRequestException>()
+                                  .Or<TaskCanceledException>()
+                                  .OrResult(r => TransientCodes.Contains(r.StatusCode) || (int)r.StatusCode >= 500)
+                                  .WaitAndRetryAsync(
+                                      retryCount: 6,
+                                      sleepDurationProvider: (attempt, ctx) =>
+                                      {
+                                          var resp = ctx.TryGetValue("resp", out var o) ? o as HttpResponseMessage : null;
+
+                                          // Retry-After в секундах
+                                          if (resp != null && resp.Headers.TryGetValues("Retry-After", out var vals) &&
+                                              int.TryParse(vals.FirstOrDefault(), out var sec))
+                                              return TimeSpan.FromSeconds(Math.Clamp(sec, 1, 120));
+
+                                          // если есть reset из x-ratelimit-reset-requests/tokens — можно ориентироваться на ближайший
+                                          if (resp != null)
+                                          {
+                                              var tmpBudget = new RateLimitBudget();
+                                              tmpBudget.UpdateFrom(resp);
+                                              var waits = new[]
+                                              {
+                                                tmpBudget.ResetRequestsAt is { } r1 ? r1 - DateTimeOffset.UtcNow : TimeSpan.Zero,
+                                                tmpBudget.ResetTokensAt   is { } r2 ? r2 - DateTimeOffset.UtcNow : TimeSpan.Zero
+                                              }.Where(t => t > TimeSpan.Zero);
+                                              if (waits.Any()) return waits.Min();
+                                          }
+
+                                          // иначе — твой джиттер-бэкофф
+                                          return JitterBackoff(attempt);
+                                      },
+                                      onRetryAsync: async (outcome, delay, attempt, ctx) =>
+                                      {
+                                          var resp = outcome.Result;
+                                          if (resp != null)
+                                          {
+                                              ctx["resp"] = resp; // чтобы sleepDurationProvider видел ответ
+                                              _budget.UpdateFrom(resp);
+                                              try { await LogFailureAsync(ctx["req"] as HttpRequestMessage, resp); } catch { }
+                                          }
+                                          var msg = outcome.Exception?.Message ?? (resp != null ? $"HTTP {(int)resp.StatusCode}" : "no response");
+                                          Console.WriteLine($"[Polly] Retry {attempt} in {delay.TotalSeconds:F1}s: {msg}");
+                                      });
 
             _policy = retry;
         }
+        async Task WaitForBudgetAsync(int needTokens, CancellationToken token)
+        {
+            // один поток в секцию принятия решения, чтобы не пролететь мимо окна
+            await _gate.WaitAsync(token);
+            try
+            {
+                var now = DateTimeOffset.UtcNow;
 
+                if (_budget.RemainingRequests <= 0 && _budget.ResetRequestsAt is { } r1 && r1 > now)
+                    await Task.Delay(r1 - now, token);
+
+                if (_budget.RemainingTokens <= needTokens && _budget.ResetTokensAt is { } r2 && r2 > now)
+                    await Task.Delay(r2 - now, token);
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var buffered = await BufferContentAsync(request.Content, ct);
@@ -110,7 +180,14 @@ namespace Serina.Semantic.Ai.Pipelines.SemanticKernel.Handlers
                     Context pollyCtx = new Context();
                     pollyCtx["req"] = req;
                     LogSend(req, "Primary");
+
+                    var needTokens = EstimateTokens(req, buffered);
+                    await WaitForBudgetAsync(needTokens, token);
+
+
                     var resp = await _invoker.SendAsync(req, token).ConfigureAwait(false);
+                    
+                    _budget.UpdateFrom(resp); 
 
                     // Если ответ неуспешный и НЕ подпадает под ретра — залогируем сейчас
                     if (!resp.IsSuccessStatusCode &&
@@ -118,7 +195,7 @@ namespace Serina.Semantic.Ai.Pipelines.SemanticKernel.Handlers
                     {
                         await LogFailureAsync(req, resp).ConfigureAwait(false);
                     }
-
+                     
                     return resp;
                 }, primaryCts.Token).ConfigureAwait(false);
 
@@ -152,8 +229,12 @@ namespace Serina.Semantic.Ai.Pipelines.SemanticKernel.Handlers
                             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", model.Key);
 
                         LogSend(req, "Fallback");
-                        var resp = await _invoker.SendAsync(req, token).ConfigureAwait(false);
 
+                        var needTokens = EstimateTokens(req, buffered);
+                        await WaitForBudgetAsync(needTokens, token);
+
+                        var resp = await _invoker.SendAsync(req, token).ConfigureAwait(false);
+                        _budget.UpdateFrom(resp);
                         if (!resp.IsSuccessStatusCode &&
                             !((int)resp.StatusCode >= 500 || TransientCodes.Contains(resp.StatusCode)))
                         {
@@ -236,4 +317,42 @@ namespace Serina.Semantic.Ai.Pipelines.SemanticKernel.Handlers
             return clone;
         }
     }
+
+
+
+
+    #region Helper Dtos 
+
+    /// <summary>
+    /// Rate limiter budgeting
+    /// </summary>
+    public sealed class RateLimitBudget
+    {
+        public long RemainingRequests { get; private set; } = long.MaxValue;
+        public long RemainingTokens { get; private set; } = long.MaxValue;
+        public DateTimeOffset? ResetRequestsAt { get; private set; }
+        public DateTimeOffset? ResetTokensAt { get; private set; }
+
+        public void UpdateFrom(HttpResponseMessage resp)
+        {
+            if (resp.Headers.TryGetValues("x-ratelimit-remaining-requests", out var rr) &&
+                long.TryParse(rr.FirstOrDefault(), out var rreq)) RemainingRequests = rreq;
+
+            if (resp.Headers.TryGetValues("x-ratelimit-remaining-tokens", out var rt) &&
+                long.TryParse(rt.FirstOrDefault(), out var rtok)) RemainingTokens = rtok;
+
+            if (resp.Headers.TryGetValues("x-ratelimit-reset-requests", out var rreqAt) &&
+                long.TryParse(rreqAt.FirstOrDefault(), out var secReq)) ResetRequestsAt = DateTimeOffset.UtcNow.AddSeconds(secReq);
+
+            if (resp.Headers.TryGetValues("x-ratelimit-reset-tokens", out var rtokAt) &&
+                long.TryParse(rtokAt.FirstOrDefault(), out var secTok)) ResetTokensAt = DateTimeOffset.UtcNow.AddSeconds(secTok);
+        }
+    } 
+
+    #endregion
+
+
+
+
+
 }

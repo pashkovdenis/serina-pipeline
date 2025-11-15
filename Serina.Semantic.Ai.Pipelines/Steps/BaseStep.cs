@@ -93,17 +93,38 @@ namespace Serina.Semantic.Ai.Pipelines.Steps
         public virtual async ValueTask<PipelineContext> ExecuteStepAsync(PipelineContext context, CancellationToken token)
         {
             if (_limit > 0)
-            {
-                await Task.Delay(_limit);
-            }
+                await Task.Delay(_limit, token);
 
-            if (_filters.Any())
+            if (!_filters.Any())
+                return context;
+
+            foreach (var filter in _filters)
             {
-                foreach (var filter in _filters)
+                var request = context.RequestMessage;
+
+                if (!string.IsNullOrWhiteSpace(request.Content))
                 {
-                    context.RequestMessage = context.RequestMessage
-                        .CloneRecord(content: await filter.FilterAsync(context.RequestMessage.Content));
+                    var filtered = await filter.FilterAsync(request.Content);
+                    context.RequestMessage = request.WithContent(filtered);
+                }
+                else if (request.History is { Length: > 0 })
+                {
+                    var updatedHistory = new List<RequestMessage>();
 
+                    foreach (var msg in request.History)
+                    {
+                        if (msg.Role == MessageRole.User)
+                        {
+                            var filtered = await filter.FilterAsync(msg.Content);
+                            updatedHistory.Add(msg.WithContent(filtered));
+                        }
+                        else
+                        {
+                            updatedHistory.Add(msg);
+                        }
+                    }
+
+                    context.RequestMessage = request with { History = updatedHistory.ToArray() };
                 }
             }
 

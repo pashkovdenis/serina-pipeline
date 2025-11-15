@@ -7,7 +7,7 @@ namespace Serina.Semantic.Ai.Pipelines.Models
     string Content,
     MessageRole Role,
     Guid ChatId,
-    string model = "glm4",
+    string model = default,
     double Temperature = 0.3,
     RequestMessage[] History = null,
     MessagePayload Payload = null,
@@ -23,6 +23,9 @@ namespace Serina.Semantic.Ai.Pipelines.Models
             }
             return string.Empty;
         }
+
+        public RequestMessage WithContent(string content) =>
+            this with { Content = content };
 
         // Clone method to create a copy with optional custom values
         public RequestMessage CloneRecord(
