@@ -26,6 +26,17 @@ namespace Serina.Semantic.Ai.Pipelines.Models
 
         public RequestMessage WithContent(string content) =>
             this with { Content = content };
+         
+        public RequestMessage AppendToHistory(RequestMessage message)
+        { 
+            var history = History ?? Array.Empty<RequestMessage>(); 
+
+            var list = history.ToList();    
+
+            list.Add(message); 
+
+            return this with { History = list.ToArray() };
+        }
 
         // Clone method to create a copy with optional custom values
         public RequestMessage CloneRecord(

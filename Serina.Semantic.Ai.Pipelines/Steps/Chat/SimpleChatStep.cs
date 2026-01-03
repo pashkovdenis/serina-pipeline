@@ -36,6 +36,18 @@ namespace Serina.Semantic.Ai.Pipelines.Steps.Chat
 
             context.ChatHistory = await ExecuteReduceAsync(context, context.ChatHistory, chatService);
 
+            // Replace if was summarized 
+            if (context.RequestMessage.History != null && context.RequestMessage.History.Length > context.ChatHistory.Count)
+            {
+                var history = ConvertToRequestMessages(context.ChatHistory, context.RequestMessage.ChatId);
+
+                context.RequestMessage = context.RequestMessage with
+                {
+                    History = history
+                };
+            }
+
+
             var message = await chatService.GetChatMessageContentAsync(context.ChatHistory, openAIPromptExecutionSettings, kernel: _kernel);
 
             context.Response = new MessageResponse();

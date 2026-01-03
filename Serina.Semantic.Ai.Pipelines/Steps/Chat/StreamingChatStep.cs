@@ -8,6 +8,7 @@ using Serina.Semantic.Ai.Pipelines.Interfaces;
 using Serina.Semantic.Ai.Pipelines.Models;
 using Serina.Semantic.Ai.Pipelines.ValueObject;
 using System.Diagnostics;
+using System.Net.Mime;
 
 #pragma warning disable SKEXP0001
 #pragma warning disable SKEXP0050
@@ -47,15 +48,25 @@ namespace Serina.Semantic.Ai.Pipelines.Steps.Chat
                 FunctionChoiceBehavior = context.AutoFunction ? FunctionChoiceBehavior.Auto(options: new FunctionChoiceBehaviorOptions
                 {
                     AllowConcurrentInvocation = true,
-                    AllowParallelCalls = false
+                    AllowParallelCalls = true
                 }) : null,
 
                
             };
-            
+             
+            context.ChatHistory = await ExecuteReduceAsync(context, context.ChatHistory, chatService); 
 
+            // Replace if was summarized 
+            if (context.RequestMessage.History != null && context.RequestMessage.History.Length > context.ChatHistory.Count)
+            {
+                var history = ConvertToRequestMessages(context.ChatHistory, context.RequestMessage.ChatId);
 
-            context.ChatHistory = await ExecuteReduceAsync(context, context.ChatHistory, chatService);
+                context.RequestMessage = context.RequestMessage with
+                {
+                    History = history
+                }; 
+            }
+
 
 
             await foreach (var chatUpdate in chatService.GetStreamingChatMessageContentsAsync(context.ChatHistory,

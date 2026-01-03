@@ -5,7 +5,8 @@
 
         Audio,
         Image,
-        Video
+        Video,
+        File
 
 
 

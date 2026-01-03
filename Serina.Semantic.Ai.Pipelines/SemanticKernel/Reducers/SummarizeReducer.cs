@@ -3,13 +3,13 @@ using Microsoft.SemanticKernel.ChatCompletion;
 using Serina.Semantic.Ai.Pipelines.Interfaces;
 using Serina.Semantic.Ai.Pipelines.Models;
 using Serina.Semantic.Ai.Pipelines.ValueObject;
-
+// Serina.Pipeline.App.SemanticKernel.Reducers.SummarizeReducer
 namespace Serina.Semantic.Ai.Pipelines.SemanticKernel.Reducers
 {
     public sealed class SummarizeReducer : ISerinaReducer
     {
-        private int Min = 5;
-        private int Max = 10;
+        private int Min = 10;
+        private int Max = 15;
 
         public SummarizeReducer()
         {

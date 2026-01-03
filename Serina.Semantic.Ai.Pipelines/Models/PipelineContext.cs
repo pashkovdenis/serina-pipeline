@@ -8,7 +8,7 @@ namespace Serina.Semantic.Ai.Pipelines.Models
 
         public List<ContextAttributes> Attributes { get; set; } = new List<ContextAttributes>();
 
-        public RequestMessage RequestMessage { get; set; }
+        public RequestMessage RequestMessage { get; set; } 
 
         public MessageResponse Response { get; set; }
 

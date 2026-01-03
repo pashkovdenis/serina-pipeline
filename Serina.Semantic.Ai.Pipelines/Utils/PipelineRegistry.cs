@@ -14,6 +14,11 @@ namespace Serina.Semantic.Ai.Pipelines.Utils
         public static IPipelineStep Get(string name) => _steps[name];
 
 
-        public static void Add(string name, IPipelineStep step) => _steps.Add(name, step);
+        public static void Add(string name, IPipelineStep step)
+        {
+
+            _steps[name] = step; 
+
+        }
     }
 }

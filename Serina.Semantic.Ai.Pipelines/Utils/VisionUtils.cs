@@ -4,8 +4,11 @@
     {
         public static string ConvertImageToDataUri(string imagePath)
         {
+            byte[] imageBytes = [];
+            var http = new HttpClient();
+
             // Read the image as a byte array
-            byte[] imageBytes = File.ReadAllBytes(imagePath);
+            imageBytes =  imagePath.Contains("http")? http.GetByteArrayAsync(imagePath).Result :  File.ReadAllBytes(imagePath);
 
             // Determine the MIME type (e.g., "image/jpeg")
             string mimeType = GetMimeType(imagePath);

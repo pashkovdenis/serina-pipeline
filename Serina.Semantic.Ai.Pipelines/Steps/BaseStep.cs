@@ -1,4 +1,5 @@
-﻿using Microsoft.SemanticKernel;
+﻿using Microsoft.KernelMemory.DataFormats;
+using Microsoft.SemanticKernel;
 using Microsoft.SemanticKernel.ChatCompletion;
 using Serina.Semantic.Ai.Pipelines.Enumerations;
 using Serina.Semantic.Ai.Pipelines.Interfaces;
@@ -87,6 +88,29 @@ namespace Serina.Semantic.Ai.Pipelines.Steps
 
             return chatHistory ?? original;
         }
+
+        public RequestMessage[] ConvertToRequestMessages(
+        ChatHistory chatHistory,
+        Guid chatId)
+            {
+                return chatHistory
+                    .Select(m =>
+                    {
+                        var role = m.Role.Label switch
+                        {
+                            "system" => MessageRole.System,
+                            "user" => MessageRole.User,
+                            "assistant" => MessageRole.Bot,
+                            _ => MessageRole.User
+                        };
+
+                        return new RequestMessage(
+                            m.Content ?? string.Empty,
+                            role,
+                            chatId);
+                    })
+                    .ToArray();
+            }
 
         public virtual void SetNext(IPipelineStep step) => _next = step;
 
@@ -178,10 +202,17 @@ namespace Serina.Semantic.Ai.Pipelines.Steps
                     break;
 
                 case MessageRole.User:
-                    var userMessage = new ChatMessageContentItemCollection { new TextContent(message) };
+
+                    if (payload?.Type == PayloadType.File)
+                    {
+                        message += $"\n\n[File attached: {payload.Uri}]";   
+                    }
+
+                    var userMessage = new ChatMessageContentItemCollection { new TextContent(message ) };
 
                     if (payload?.Type == PayloadType.Image)
                         userMessage.Add(new ImageContent(payload.Uri));
+ 
 
                     chatHistory.AddUserMessage(userMessage);
                     break;

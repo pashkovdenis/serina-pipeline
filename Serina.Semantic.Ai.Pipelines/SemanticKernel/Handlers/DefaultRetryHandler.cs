@@ -92,13 +92,13 @@ namespace Serina.Semantic.Ai.Pipelines.SemanticKernel.Handlers
                 PooledConnectionIdleTimeout = TimeSpan.FromMinutes(5),
                 KeepAlivePingDelay = TimeSpan.FromSeconds(510),
                 KeepAlivePingTimeout = TimeSpan.FromSeconds(515),
-                EnableMultipleHttp2Connections = true
+                EnableMultipleHttp2Connections = true,
+                ConnectTimeout = TimeSpan.FromSeconds(300)
             };
             _invoker = new HttpMessageInvoker(sockets, disposeHandler: true);
 
             var retry = Policy<HttpResponseMessage>
-                                  .Handle<HttpRequestException>()
-                                  .Or<TaskCanceledException>()
+                                  .Handle<HttpRequestException>()  
                                   .OrResult(r => TransientCodes.Contains(r.StatusCode) || (int)r.StatusCode >= 500)
                                   .WaitAndRetryAsync(
                                       retryCount: 6,

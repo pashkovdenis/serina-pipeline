@@ -40,7 +40,7 @@ namespace Serina.Semantic.Ai.Pipelines.Utils
         private string _name;
          
         public bool _useLocalTextStore { get; set; }
-
+        public Kernel KernelObject { get; private set; }
 
         public PipelineBuilder New(IPipelineStep step)
         {
@@ -55,42 +55,18 @@ namespace Serina.Semantic.Ai.Pipelines.Utils
             return this;
         }
 
+        public IKernelBuilder GetKernelBuilder()
+        {
+            return _kernelBuilder;
+        }
+
+
         public PipelineBuilder WithKernel(SemanticKernelOptions kernelOptions, IAIServiceSelector serviceSelector = null)
         {
             var builder = Kernel.CreateBuilder();
             var modelOption = kernelOptions.Models.First();
 
-            //builder.Services.AddSingleton<IFunctionInvocationFilter>(new RetryFilter("FallbackModelId"));
-
-            builder.Services.ConfigureHttpClientDefaults(c =>
-            {
-
-                c.ConfigureHttpClient(c => c.Timeout = TimeSpan.FromSeconds(300));
-
-                // Use a standard resiliency policy, augmented to retry on 401 Unauthorized, 502 Bad Gateway and on timeout for this example
-                c.AddStandardResilienceHandler(o =>
-                {
-                    // Combine checks for status codes and timeout into one delegate to set as the ShouldHandle policy
-                    o.Retry.ShouldHandle = args =>
-                    {
-                        // Check if the response has a status code that we should handle
-                        var isStatusCodeToRetry = args.Outcome.Result?.StatusCode is HttpStatusCode.Unauthorized
-                                                  || args.Outcome.Result?.StatusCode is HttpStatusCode.BadGateway;
-
-                        // Check if the result was a timeout (typically when the result is null and an exception is a TaskCanceledException)
-                        var isTimeout = args.Outcome.Exception?.InnerException is TaskCanceledException;
-
-                        // Combine the checks
-                        return ValueTask.FromResult(isStatusCodeToRetry || isTimeout);
-                    };
-
-                    // Configure retry with exponential backoff strategy
-                    o.Retry.BackoffType = Polly.DelayBackoffType.Exponential;
-                    o.Retry.Delay = TimeSpan.FromSeconds(30);
-                    o.Retry.MaxRetryAttempts = 5;
-                });
-            });
-
+            
             if (kernelOptions.Models.Count == 1)
             {
                 AddChatCompletionByType(modelOption.Endpoint, modelOption.Name, modelOption.Key, (EngineType)modelOption.EngineType, builder);
@@ -192,13 +168,13 @@ namespace Serina.Semantic.Ai.Pipelines.Utils
 
       
 
-        public PipelineBuilder AttachKernel()
+        public PipelineBuilder AttachKernel(Kernel existingKernel = null)
         {
 
             
 
 
-            var kernel = _kernelBuilder.Build();
+            var kernel = existingKernel == null ?    _kernelBuilder.Build()  : existingKernel.Clone() ;
 
             if (_useLocalTextStore)
             {
@@ -215,6 +191,10 @@ namespace Serina.Semantic.Ai.Pipelines.Utils
                 Step.Configure(Config);
                 Config = null;
             }
+
+
+            KernelObject = kernel;
+
 
             return this;
         }

@@ -1,14 +1,16 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.SemanticKernel;
 using Serina.Semantic.Ai.Pipelines.Interfaces;
 using Serina.Semantic.Ai.Pipelines.SemanticKernel.ServiceSelectors;
 using Serina.Semantic.Ai.Pipelines.Utils;
+using System.Reflection;
 using System.Text.Json;
 
 namespace Serina.Semantic.Ai.Pipelines.Options
 {
     public interface IPipelineBuilderService
     {
-        IPipelineStep Build(string json);
+        IPipelineStep Build(string json, Dictionary<string, IEnumerable<KernelFunction>> mcpFunctions = null);
     }
 
     public sealed class PipelineBuilderService : IPipelineBuilderService
@@ -20,7 +22,13 @@ namespace Serina.Semantic.Ai.Pipelines.Options
             _serviceProvider = serviceProvider;
         }
 
-        public IPipelineStep Build(string json)
+        /// <summary>
+        /// Build from JSON configuration
+        /// </summary>
+        /// <param name="json"></param>
+        /// <returns></returns>
+        /// <exception cref="ArgumentException"></exception>
+        public IPipelineStep Build(string json, Dictionary<string, IEnumerable<KernelFunction>> mcpFunctions = null)
         {
             using var scope = _serviceProvider.CreateScope();
 
@@ -32,31 +40,45 @@ namespace Serina.Semantic.Ai.Pipelines.Options
             }
 
             var builder = PipelineBuilder.New();
-
-
+ 
             foreach (var step in config.Config.Steps)
             {
                 var stepObj = scope.ServiceProvider.GetRequiredService(Type.GetType(step.Type)!);
 
                 builder.SetNext(stepObj as IPipelineStep);
+
                 builder.WithDefaultRetryHandler(step.KernelOptions.SemanticOptions);
                 builder.WithKernel(step.KernelOptions.SemanticOptions, step.KernelOptions.UseRandom ? new RandomServiceSelector() : null);
 
-                builder.AttachKernel();
+ 
+                if (mcpFunctions != null)
+                {
+                    foreach (var func in mcpFunctions)
+                    {
 
+                        var functionName = func.Key.Replace("-", "_");
+
+                        builder.GetKernelBuilder().Plugins.AddFromFunctions(functionName, func.Value);
+                    }
+                }
+                 
                 if (step.KernelOptions.Plugins != default && step.KernelOptions.Plugins.Any())
                 {
                     foreach (var pType in step.KernelOptions.Plugins)
                     {
-                        builder.WithPlugin(scope.ServiceProvider.GetRequiredService(Type.GetType(pType)!));
+                        var pluginInstance = ResolveFromDiByTypeName(scope.ServiceProvider, pType);
+
+                        builder.WithPlugin(pluginInstance);
                     }
                 }
+
+                builder.AttachKernel();
 
                 if (step.Filters != null && step.Filters.Any())
                 {
                     foreach (var fi in step.Filters)
                     {
-                        var filterObj = scope.ServiceProvider.GetRequiredService(Type.GetType(fi.Type)!) as IMessageFilter;
+                        var filterObj = ResolveFromDiByTypeName(scope.ServiceProvider, fi.Type) as IMessageFilter;
                         builder.AddFilter(filterObj!);
                     }
                 }
@@ -76,7 +98,7 @@ namespace Serina.Semantic.Ai.Pipelines.Options
                 {
                     foreach (var reducer in step.Reducers)
                     {
-                        var reducerObj = scope.ServiceProvider.GetRequiredService(Type.GetType(reducer)!) as ISerinaReducer;
+                        var reducerObj = ResolveFromDiByTypeName(scope.ServiceProvider, reducer) as ISerinaReducer;
 
                         builder.AddReducer(reducerObj);
                     }
@@ -95,5 +117,71 @@ namespace Serina.Semantic.Ai.Pipelines.Options
 
             return builder.Build();
         }
+
+
+        public static object ResolveFromDiByTypeName(
+    IServiceProvider serviceProvider,
+    string typeName)
+        {
+            if (string.IsNullOrWhiteSpace(typeName))
+                throw new ArgumentException("Type name is empty", nameof(typeName));
+
+            // 1. Найти Type по строке (во всех загруженных assembly)
+            var targetType = AppDomain.CurrentDomain
+                .GetAssemblies()
+                .SelectMany(a =>
+                {
+                    try { return a.GetTypes(); }
+                    catch (ReflectionTypeLoadException e)
+                    {
+                        return e.Types.Where(t => t != null)!;
+                    }
+                })
+                .FirstOrDefault(t =>
+                    t.FullName == typeName ||
+                    t.Name == typeName);
+
+            if (targetType == null)
+                throw new InvalidOperationException($"Type not found: {typeName}");
+
+            // 2. Попытка получить напрямую из DI
+            var service = serviceProvider.GetService(targetType);
+            if (service != null)
+                return service;
+
+            // 3. Если это интерфейс — ищем его реализацию в DI
+            if (targetType.IsInterface || targetType.IsAbstract)
+            {
+                var candidates = AppDomain.CurrentDomain
+                    .GetAssemblies()
+                    .SelectMany(a =>
+                    {
+                        try { return a.GetTypes(); }
+                        catch (ReflectionTypeLoadException e)
+                        {
+                            return e.Types.Where(t => t != null)!;
+                        }
+                    })
+                    .Where(t =>
+                        !t.IsAbstract &&
+                        targetType.IsAssignableFrom(t))
+                    .ToList();
+
+                foreach (var impl in candidates)
+                {
+                    var resolved = serviceProvider.GetService(impl);
+                    if (resolved != null)
+                        return resolved;
+                }
+
+                throw new InvalidOperationException(
+                    $"No registered implementation found in DI for {typeName}");
+            }
+
+            // 4. Последний шанс — создать через ActivatorUtilities
+            return ActivatorUtilities.CreateInstance(serviceProvider, targetType);
+        }
+
+
     }
 }
