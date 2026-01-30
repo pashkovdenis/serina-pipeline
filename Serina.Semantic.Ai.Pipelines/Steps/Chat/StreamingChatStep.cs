@@ -9,6 +9,7 @@ using Serina.Semantic.Ai.Pipelines.Models;
 using Serina.Semantic.Ai.Pipelines.ValueObject;
 using System.Diagnostics;
 using System.Net.Mime;
+using System.Threading.Tasks;
 
 #pragma warning disable SKEXP0001
 #pragma warning disable SKEXP0050
@@ -54,7 +55,7 @@ namespace Serina.Semantic.Ai.Pipelines.Steps.Chat
                
             };
              
-            context.ChatHistory = await ExecuteReduceAsync(context, context.ChatHistory, chatService); 
+            context.ChatHistory = await ExecuteReduceAsync(context, context.ChatHistory, _kernel.GetRequiredService<IChatCompletionService>()); 
 
             // Replace if was summarized 
             if (context.RequestMessage.History != null && context.RequestMessage.History.Length > context.ChatHistory.Count)
@@ -64,28 +65,59 @@ namespace Serina.Semantic.Ai.Pipelines.Steps.Chat
                 context.RequestMessage = context.RequestMessage with
                 {
                     History = history
-                }; 
-            }
+                };
+
+                context.ChatHistory = new ChatHistory();
+                await base.PrepareHistoryAsync(context);
+            } 
 
 
+            using var streamCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+            streamCts.CancelAfter(TimeSpan.FromSeconds(60));
 
-            await foreach (var chatUpdate in chatService.GetStreamingChatMessageContentsAsync(context.ChatHistory,
-                openAIPromptExecutionSettings, kernel: _kernel))
+            IAsyncEnumerator<StreamingChatMessageContent>? enumerator = null;
+
+            try
             {
-                var messageResponse = GetMessageResponseFromUpdate(chatUpdate);
+                var stream = chatService.GetStreamingChatMessageContentsAsync(
+                    context.ChatHistory,
+                    openAIPromptExecutionSettings,
+                    kernel: _kernel);
 
-                await _pipeStream.WriteChunk(messageResponse, context.Id);
+                enumerator = stream.GetAsyncEnumerator(token);
 
-                Debug.WriteLine(messageResponse.Content);
-
-                if (messageResponse.IsDone)
+                while (await enumerator.MoveNextAsync())
                 {
-                    _pipeStream.Complete(context.Id);
+                    var update = enumerator.Current;
+                    var msg = GetMessageResponseFromUpdate(update);
 
-                    break;
+                    if (msg != null)
+                        await _pipeStream.WriteChunk(msg, context.Id);
+
+                    if (msg?.IsDone == true)
+                        break;
                 }
             }
-             
+            catch (OperationCanceledException ex) when (ex.CancellationToken == token)
+            {
+                Debug.WriteLine("Streaming chat step was cancelled by the caller.");
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"An error occurred during streaming chat: {ex.Message}");
+                throw;
+            }
+            finally
+            {
+                if (enumerator != null)
+                    await enumerator.DisposeAsync();
+
+                _pipeStream.Complete(context.Id);
+            }
+
+
+
             if (_next != null)
             {
                 return await _next.ExecuteStepAsync(context, token);

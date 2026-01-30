@@ -172,6 +172,9 @@ namespace Serina.Semantic.Ai.Pipelines.Steps
         /// <returns></returns>
         public virtual async ValueTask PrepareHistoryAsync(PipelineContext context)
         {
+
+            context.ChatHistory = new ChatHistory();
+
             if (context.RequestMessage.History != null && context.RequestMessage.History.Any())
             {
                 AddMessage(context, context.ChatHistory); 

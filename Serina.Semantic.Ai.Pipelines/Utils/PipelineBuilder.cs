@@ -283,7 +283,7 @@ namespace Serina.Semantic.Ai.Pipelines.Utils
 
         public PipelineBuilder WithDefaultRetryHandler(SemanticKernelOptions opts)
         {
-            WithDelegateHandler(new SemanticKernelHandler(opts, new HttpClientHandler() { }));
+            WithDelegateHandler(new SemanticKernelHandler(new HttpClientHandler() { }));
 
             return this;
         }

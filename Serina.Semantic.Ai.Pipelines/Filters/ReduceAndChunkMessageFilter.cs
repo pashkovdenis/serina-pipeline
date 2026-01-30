@@ -70,7 +70,7 @@ public sealed class ReduceAndChunkMessageFilter : IMessageFilter
     {
         var pipeline = PipelineBuilder.New()
             .New(new DialogSummaryStep())
-            .WithDelegateHandler(new SemanticKernelHandler(_modelOptions.Value!, new HttpClientHandler()))
+            .WithDelegateHandler(new SemanticKernelHandler(new HttpClientHandler()))
             .WithKernel(new SemanticKernelOptions
             {
                 Models = _semanticOptions.Value.Models.ToList()
