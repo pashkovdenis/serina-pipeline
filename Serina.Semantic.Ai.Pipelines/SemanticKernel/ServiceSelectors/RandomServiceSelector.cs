@@ -20,8 +20,7 @@ namespace Serina.Semantic.Ai.Pipelines.SemanticKernel.ServiceSelectors
             }
 
             // Select a random service from the list
-            var random = new Random();
-            int randomIndex = random.Next(allServices.Count);
+            int randomIndex = Random.Shared.Next(allServices.Count);
 
             service = allServices[randomIndex];
 

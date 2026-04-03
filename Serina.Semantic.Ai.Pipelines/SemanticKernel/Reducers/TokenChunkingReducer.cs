@@ -1,4 +1,3 @@
-﻿
 using Microsoft.SemanticKernel.ChatCompletion;
 using Serina.Semantic.Ai.Pipelines.Interfaces;
 using Serina.Semantic.Ai.Pipelines.Models;
@@ -7,27 +6,18 @@ using TiktokenSharp;
 namespace Serina.Semantic.Ai.Pipelines.SemanticKernel.Reducers
 {
     /// <summary>
-    /// Universal reducer that:
-    /// 1) Counts tokens in user messages using a provided tokenizer (or defaults to OpenAI BPE cl100k_base).
-    /// 2) If a message exceeds the token limit, splits it into chunks and feeds each chunk sequentially to the model.
-    /// 3) Replaces the original large user message in history with user–assistant pairs for each chunk, ensuring no duplicate or oversized messages persist.
+    /// Splits oversized user messages into smaller chunks and replaces the original
+    /// user/assistant pair with chunked user/assistant exchanges.
     /// </summary>
     public sealed class TokenChunkingReducer : ISerinaReducer
     {
         private readonly int _tokenLimit;
         private readonly TikToken _tokenizer;
 
-        /// <summary>
-        /// Creates a TokenChunkingReducer using a universal tokenizer.
-        /// If no tokenizer is provided, defaults to TiktokenSharp's cl100k_base encoding.
-        /// </summary>
-        /// <param name="tokenLimit">Maximum tokens per chunk.</param>
-        /// <param name="tokenizer">Custom tokenizer for token counting and decoding.</param>
-        public TokenChunkingReducer(int tokenLimit = 1024 )
+        public TokenChunkingReducer(int tokenLimit = 1024)
         {
             _tokenLimit = tokenLimit;
-            // Default BPE encoding for GPT family via TiktokenSharp
-            _tokenizer =   TikToken.GetEncoding("cl100k_base") ;
+            _tokenizer = TikToken.GetEncoding("cl100k_base");
         }
 
         public async ValueTask<ChatHistory> ReduceHistory(
@@ -35,61 +25,69 @@ namespace Serina.Semantic.Ai.Pipelines.SemanticKernel.Reducers
             ChatHistory chatHistory,
             IChatCompletionService chatService)
         {
-            var newHistory = new ChatHistory();
-        
-            foreach (var sys in chatHistory.Where(x => x.Role == AuthorRole.System))
-            {
-                newHistory.AddSystemMessage(sys.Content);
-            }
+            ArgumentNullException.ThrowIfNull(chatHistory);
+            ArgumentNullException.ThrowIfNull(chatService);
 
-            // Process user and assistant entries, replacing oversized user messages
+            var newHistory = new ChatHistory();
+            var skipAssistantForChunkedUser = false;
+
             foreach (var entry in chatHistory)
             {
+                if (entry.Role == AuthorRole.System)
+                {
+                    newHistory.Add(entry);
+                    skipAssistantForChunkedUser = false;
+                    continue;
+                }
+
                 if (entry.Role == AuthorRole.User)
                 {
-                    var tokens = _tokenizer.Encode(entry.Content);
+                    var content = entry.Content ?? string.Empty;
+                    var tokens = _tokenizer.Encode(content);
+
                     if (tokens.Count <= _tokenLimit)
                     {
-                        // Under limit: keep original user message
-                        newHistory.AddUserMessage(entry.Content);
+                        newHistory.AddUserMessage(content);
+                        skipAssistantForChunkedUser = false;
+                        continue;
                     }
-                    else
+
+                    foreach (var chunk in ChunkTokens(tokens, _tokenLimit))
                     {
-                        // Oversized: split into chunks and remove original to avoid loops
-                        var chunks = ChunkTokens(tokens, _tokenLimit);
+                        var chunkText = _tokenizer.Decode(chunk);
+                        newHistory.AddUserMessage(chunkText);
 
-                        foreach (var chunk in chunks)
+                        var stream = chatService.GetStreamingChatMessageContentsAsync(
+                            newHistory,
+                            cancellationToken: CancellationToken.None);
+
+                        var chunkResponses = await ToListAsync(stream);
+                        var assistantText = string.Concat(chunkResponses.Select(response => response.Content));
+
+                        if (!string.IsNullOrWhiteSpace(assistantText))
                         {
-                            var chunkText = _tokenizer.Decode(chunk);
-
-                            newHistory.AddUserMessage(chunkText);
-
-                            var result =   chatService.GetStreamingChatMessageContentsAsync(
-                                newHistory,
-                                cancellationToken: CancellationToken.None
-                            ) ;
-
-                            var allResults = await result.ToListAsync();
-
-
-                            var assistantText = string.Join(' ', allResults );
-
-
                             newHistory.AddAssistantMessage(assistantText);
                         }
-
                     }
-                    // Explicitly skip re-adding the original message or fallback handling
+
+                    skipAssistantForChunkedUser = true;
                     continue;
                 }
+
                 if (entry.Role == AuthorRole.Assistant)
                 {
-                    // Skip original assistant responses to oversized messages
-                    // Note: Assistant replies generated above for each chunk are already in newHistory
+                    if (skipAssistantForChunkedUser)
+                    {
+                        skipAssistantForChunkedUser = false;
+                        continue;
+                    }
+
+                    newHistory.AddAssistantMessage(entry.Content ?? string.Empty);
                     continue;
                 }
-                // Other roles (e.g., custom system/user-defined roles)
+
                 newHistory.Add(entry);
+                skipAssistantForChunkedUser = false;
             }
 
             return newHistory;
@@ -97,13 +95,26 @@ namespace Serina.Semantic.Ai.Pipelines.SemanticKernel.Reducers
 
         private static List<List<int>> ChunkTokens(IReadOnlyList<int> tokens, int size)
         {
-            var list = new List<List<int>>();
-            for (int i = 0; i < tokens.Count; i += size)
+            var chunks = new List<List<int>>();
+
+            for (var index = 0; index < tokens.Count; index += size)
             {
-                list.Add(tokens.Skip(i).Take(size).ToList());
+                chunks.Add(tokens.Skip(index).Take(size).ToList());
             }
-            return list;
+
+            return chunks;
+        }
+
+        private static async Task<List<T>> ToListAsync<T>(IAsyncEnumerable<T> source, CancellationToken cancellationToken = default)
+        {
+            var results = new List<T>();
+
+            await foreach (var item in source.WithCancellation(cancellationToken))
+            {
+                results.Add(item);
+            }
+
+            return results;
         }
     }
- 
 }

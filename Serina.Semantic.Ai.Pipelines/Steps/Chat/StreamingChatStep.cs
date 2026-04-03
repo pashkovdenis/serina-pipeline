@@ -1,4 +1,4 @@
-﻿using Microsoft.SemanticKernel;
+using Microsoft.SemanticKernel;
 using Microsoft.SemanticKernel.ChatCompletion;
 using Microsoft.SemanticKernel.Connectors.OpenAI;
 using OllamaSharp.Models.Chat;
@@ -6,18 +6,14 @@ using OpenAI.Chat;
 using Serina.Semantic.Ai.Pipelines.Enumerations;
 using Serina.Semantic.Ai.Pipelines.Interfaces;
 using Serina.Semantic.Ai.Pipelines.Models;
-using Serina.Semantic.Ai.Pipelines.ValueObject;
 using System.Diagnostics;
-using System.Net.Mime;
-using System.Threading.Tasks;
 
 #pragma warning disable SKEXP0001
 #pragma warning disable SKEXP0050
-#pragma warning disable SKEXP0070 
+#pragma warning disable SKEXP0070
 
 namespace Serina.Semantic.Ai.Pipelines.Steps.Chat
 {
-
     public sealed class StreamingChatStep : BaseStep, IPipelineStep
     {
         private readonly IPipelineStream _pipeStream;
@@ -29,48 +25,39 @@ namespace Serina.Semantic.Ai.Pipelines.Steps.Chat
 
         public override async ValueTask<PipelineContext> ExecuteStepAsync(PipelineContext context, CancellationToken token)
         {
+            var request = context.RequestMessage ?? throw new InvalidOperationException("Pipeline context must contain a request message.");
 
-            await base.PrepareHistoryAsync(context);
-
+            await PrepareHistoryAsync(context);
             await base.ExecuteStepAsync(context, token);
 
-          
-            
+            var kernel = GetKernel();
+            var chatService = kernel.GetRequiredService<IChatCompletionService>();
 
-            var chatService = _kernel.GetRequiredService<IChatCompletionService>();
-
-
-            // create inference options 
-            OpenAIPromptExecutionSettings openAIPromptExecutionSettings = _inferenceOptions?.ToExecutionSettings() ?? new()
+            var executionSettings = _inferenceOptions?.ToExecutionSettings() ?? new OpenAIPromptExecutionSettings
             {
                 ToolCallBehavior = context.EnableFunctions ? ToolCallBehavior.AutoInvokeKernelFunctions : null,
-                Temperature = context.RequestMessage.Temperature,
-                ModelId = context.RequestMessage.model ?? null,
+                Temperature = request.Temperature,
+                ModelId = request.model ?? null,
                 FunctionChoiceBehavior = context.AutoFunction ? FunctionChoiceBehavior.Auto(options: new FunctionChoiceBehaviorOptions
                 {
                     AllowConcurrentInvocation = true,
                     AllowParallelCalls = true
                 }) : null,
-
-               
             };
-             
-            context.ChatHistory = await ExecuteReduceAsync(context, context.ChatHistory, _kernel.GetRequiredService<IChatCompletionService>()); 
 
-            // Replace if was summarized 
-            if (context.RequestMessage.History != null && context.RequestMessage.History.Length > context.ChatHistory.Count)
+            context.ChatHistory = await ExecuteReduceAsync(context, context.ChatHistory, chatService);
+
+            if (request.History != null && request.History.Length > context.ChatHistory.Count)
             {
-                var history = ConvertToRequestMessages(context.ChatHistory, context.RequestMessage.ChatId);
-
-                context.RequestMessage = context.RequestMessage with
+                context.RequestMessage = request with
                 {
-                    History = history
+                    History = ConvertToRequestMessages(context.ChatHistory, request.ChatId)
                 };
 
-                context.ChatHistory = new ChatHistory();
-                await base.PrepareHistoryAsync(context);
-            } 
+                await PrepareHistoryAsync(context);
+            }
 
+            context.Response = new MessageResponse();
 
             using var streamCts = CancellationTokenSource.CreateLinkedTokenSource(token);
             streamCts.CancelAfter(TimeSpan.FromSeconds(60));
@@ -81,27 +68,54 @@ namespace Serina.Semantic.Ai.Pipelines.Steps.Chat
             {
                 var stream = chatService.GetStreamingChatMessageContentsAsync(
                     context.ChatHistory,
-                    openAIPromptExecutionSettings,
-                    kernel: _kernel);
+                    executionSettings,
+                    kernel: kernel);
 
-                enumerator = stream.GetAsyncEnumerator(token);
+                enumerator = stream.GetAsyncEnumerator(streamCts.Token);
 
                 while (await enumerator.MoveNextAsync())
                 {
                     var update = enumerator.Current;
-                    var msg = GetMessageResponseFromUpdate(update);
+                    var message = GetMessageResponseFromUpdate(update);
 
-                    if (msg != null)
-                        await _pipeStream.WriteChunk(msg, context.Id);
+                    if (message == null)
+                    {
+                        continue;
+                    }
 
-                    if (msg?.IsDone == true)
+                    if (!string.IsNullOrEmpty(message.Content))
+                    {
+                        context.Response.AddContent(message.Content);
+                    }
+
+                    if (message.Payload != null)
+                    {
+                        context.Response.Payload = message.Payload;
+                    }
+
+                    if (message.TotalTokens > 0)
+                    {
+                        context.Response.TotalTokens = message.TotalTokens;
+                    }
+
+                    context.Response.IsDone = message.IsDone;
+
+                    await _pipeStream.WriteChunk(message, context.Id);
+
+                    if (message.IsDone)
+                    {
                         break;
+                    }
                 }
             }
-            catch (OperationCanceledException ex) when (ex.CancellationToken == token)
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
                 Debug.WriteLine("Streaming chat step was cancelled by the caller.");
                 throw;
+            }
+            catch (OperationCanceledException) when (streamCts.IsCancellationRequested)
+            {
+                throw new TimeoutException("Streaming chat did not complete within the configured timeout.");
             }
             catch (Exception ex)
             {
@@ -111,42 +125,38 @@ namespace Serina.Semantic.Ai.Pipelines.Steps.Chat
             finally
             {
                 if (enumerator != null)
+                {
                     await enumerator.DisposeAsync();
+                }
 
                 _pipeStream.Complete(context.Id);
             }
-
-
 
             if (_next != null)
             {
                 return await _next.ExecuteStepAsync(context, token);
             }
 
-
             return context;
         }
 
-
-        private MessageResponse GetMessageResponseFromUpdate(StreamingChatMessageContent updates)
+        private static MessageResponse? GetMessageResponseFromUpdate(StreamingChatMessageContent updates)
         {
             if (updates.InnerContent is StreamingChatCompletionUpdate openAiResponse)
             {
-
                 var update = openAiResponse.ContentUpdate.LastOrDefault();
-
                 var messageResponse = new MessageResponse();
 
-                messageResponse.AddContent(update?.Text ?? "");
+                messageResponse.AddContent(update?.Text ?? string.Empty);
 
                 if (update != null && update.Kind == ChatMessageContentPartKind.Image)
                 {
                     messageResponse.Payload = new MessagePayload
                     {
                         Type = PayloadType.Image,
-                        Data = update.ImageBytes.ToArray(),
+                        Data = update.ImageBytes?.ToArray() ?? Array.Empty<byte>(),
                         ContentType = "image/png",
-                        Uri = update.ImageUri.OriginalString
+                        Uri = update.ImageUri?.OriginalString ?? string.Empty
                     };
                 }
 
@@ -163,22 +173,18 @@ namespace Serina.Semantic.Ai.Pipelines.Steps.Chat
                 return messageResponse;
             }
 
-
             if (updates.InnerContent is ChatResponseStream ollamaUpdate)
             {
-
                 var messageResponse = new MessageResponse();
+                messageResponse.AddContent(ollamaUpdate.Message?.Content ?? string.Empty);
 
-                messageResponse.AddContent(ollamaUpdate?.Message?.Content ?? "");
-
-                if (ollamaUpdate?.Message?.Images != default)
+                if (ollamaUpdate.Message?.Images?.Any() == true)
                 {
                     messageResponse.Payload = new MessagePayload
                     {
                         Type = PayloadType.Image,
-                        // Data = update.ImageBytes.ToArray(),
                         ContentType = "image/png",
-                        Uri = ollamaUpdate?.Message?.Images[0]
+                        Uri = ollamaUpdate.Message.Images[0]
                     };
                 }
 
@@ -186,13 +192,7 @@ namespace Serina.Semantic.Ai.Pipelines.Steps.Chat
                 return messageResponse;
             }
 
-
-
-            return default;
+            return null;
         }
-
-
-    
-
     }
 }

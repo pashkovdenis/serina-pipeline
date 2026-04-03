@@ -2,8 +2,8 @@
 {
     public class ProxyOpenAIHandler : HttpClientHandler
     {
-        private string _proxyUrl;
-        private string _apiKey;
+        private string _proxyUrl = string.Empty;
+        private string _apiKey = string.Empty;
 
 
         public ProxyOpenAIHandler()
@@ -20,9 +20,10 @@
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            if (request.RequestUri != null && request.RequestUri.Host.Equals("api.openai.com", StringComparison.OrdinalIgnoreCase))
+            if (!string.IsNullOrWhiteSpace(_proxyUrl) &&
+                request.RequestUri != null &&
+                request.RequestUri.Host.Equals("api.openai.com", StringComparison.OrdinalIgnoreCase))
             {
-                // your proxy url
                 request.RequestUri = new Uri($"{_proxyUrl}{request.RequestUri.PathAndQuery}");
             }
 

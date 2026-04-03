@@ -12,7 +12,25 @@ namespace Serina.Semantic.Ai.Pipelines.Streams
         public async Task WriteChunk(MessageResponse response, Guid sessionId)
         {
             var channel = _channels.GetOrAdd(sessionId, _ => Channel.CreateUnbounded<MessageResponse>());
-            await channel.Writer.WriteAsync(response);
+
+            if (channel.Writer.TryWrite(response))
+            {
+                return;
+            }
+
+            if (channel.Reader.Completion.IsCompleted)
+            {
+                return;
+            }
+
+            try
+            {
+                await channel.Writer.WriteAsync(response);
+            }
+            catch (ChannelClosedException)
+            {
+                // The stream may already be completed by the producer or consumer.
+            }
         }
 
         public async IAsyncEnumerable<MessageResponse> ReadResponses(Guid sessionId)
@@ -20,14 +38,17 @@ namespace Serina.Semantic.Ai.Pipelines.Streams
             var channel = _channels.GetOrAdd(sessionId, _ => Channel.CreateUnbounded<MessageResponse>());
 
 
-            // Stream messages as soon as they arrive
-            await foreach (var message in channel.Reader.ReadAllAsync())
+            try
             {
-                yield return message;
+                await foreach (var message in channel.Reader.ReadAllAsync())
+                {
+                    yield return message;
+                }
             }
-
-            // Cleanup when the channel is completed
-            Reset(sessionId);
+            finally
+            {
+                Reset(sessionId);
+            }
         }
 
         public void Reset(Guid id)
@@ -42,7 +63,7 @@ namespace Serina.Semantic.Ai.Pipelines.Streams
         {
             if (_channels.TryGetValue(id, out var channel))
             {
-                channel.Writer.Complete();
+                channel.Writer.TryComplete();
             }
         }
     }

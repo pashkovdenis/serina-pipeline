@@ -30,10 +30,14 @@ namespace Serina.Semantic.Ai.Pipelines.SemanticKernel.ServiceSelectors
                 if (serivce != null)
                 {
                     service = serivce;
+                    return true;
                 }
+
+                return false;
             }
 
-            return service != null;
+            service = allServices[0];
+            return true;
         }
     }
 }

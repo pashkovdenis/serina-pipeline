@@ -6,17 +6,17 @@ namespace Serina.Semantic.Ai.Pipelines.Models
     {
         private readonly StringBuilder _responseBuilder = new StringBuilder();
 
-        public List<RequestMessage> RequestMessages { get; set; }
+        public List<RequestMessage> RequestMessages { get; set; } = new();
 
-        public DateTime Created { get; } = DateTime.Now;
+        public DateTime Created { get; } = DateTime.UtcNow;
 
         public string Content => _responseBuilder.ToString();
 
-        public Dictionary<string, string> Headers { get; set; } = new Dictionary<string, string>();
+        public Dictionary<string, string> Headers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
-        public string ModelId { get; set; }
+        public string ModelId { get; set; } = string.Empty;
 
-        public MessagePayload Payload { get; set; }
+        public MessagePayload Payload { get; set; } = default!;
 
 
         public int TotalTokens { get; set; }

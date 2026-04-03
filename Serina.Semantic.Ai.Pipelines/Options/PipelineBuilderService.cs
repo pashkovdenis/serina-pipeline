@@ -1,4 +1,4 @@
-﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.SemanticKernel;
 using Serina.Semantic.Ai.Pipelines.Interfaces;
 using Serina.Semantic.Ai.Pipelines.SemanticKernel.ServiceSelectors;
@@ -15,6 +15,11 @@ namespace Serina.Semantic.Ai.Pipelines.Options
 
     public sealed class PipelineBuilderService : IPipelineBuilderService
     {
+        private static readonly JsonSerializerOptions SerializerOptions = new()
+        {
+            PropertyNameCaseInsensitive = true
+        };
+
         private readonly IServiceProvider _serviceProvider;
 
         public PipelineBuilderService(IServiceProvider serviceProvider)
@@ -22,83 +27,88 @@ namespace Serina.Semantic.Ai.Pipelines.Options
             _serviceProvider = serviceProvider;
         }
 
-        /// <summary>
-        /// Build from JSON configuration
-        /// </summary>
-        /// <param name="json"></param>
-        /// <returns></returns>
-        /// <exception cref="ArgumentException"></exception>
         public IPipelineStep Build(string json, Dictionary<string, IEnumerable<KernelFunction>> mcpFunctions = null)
         {
+            ArgumentException.ThrowIfNullOrWhiteSpace(json);
+
             using var scope = _serviceProvider.CreateScope();
 
-            var config = JsonSerializer.Deserialize<PipelineConfiguration>(json);
+            var config = JsonSerializer.Deserialize<PipelineConfiguration>(json, SerializerOptions)
+                ?? throw new ArgumentException("Invalid pipeline configuration JSON.", nameof(json));
 
-            if (config == null)
+            if (config.Config?.Steps == null || config.Config.Steps.Count == 0)
             {
-                throw new ArgumentException("Invalid pipeline configuration JSON");
+                throw new InvalidOperationException("Pipeline configuration must contain at least one step.");
             }
 
             var builder = PipelineBuilder.New();
- 
+
             foreach (var step in config.Config.Steps)
             {
-                var stepObj = scope.ServiceProvider.GetRequiredService(Type.GetType(step.Type)!);
+                if (string.IsNullOrWhiteSpace(step.Type))
+                {
+                    throw new InvalidOperationException("Pipeline step type is required.");
+                }
 
-                builder.SetNext(stepObj as IPipelineStep);
+                var stepObj = ResolveFromDiByTypeName(scope.ServiceProvider, step.Type) as IPipelineStep
+                    ?? throw new InvalidOperationException($"Resolved step '{step.Type}' does not implement {nameof(IPipelineStep)}.");
 
-                builder.WithDefaultRetryHandler(step.KernelOptions.SemanticOptions);
-                builder.WithKernel(step.KernelOptions.SemanticOptions, step.KernelOptions.UseRandom ? new RandomServiceSelector() : null);
+                builder.SetNext(stepObj);
 
- 
+                var kernelOptions = step.KernelOptions?.SemanticOptions
+                    ?? throw new InvalidOperationException($"Kernel options are required for step '{step.Type}'.");
+
+                builder.WithDefaultRetryHandler(kernelOptions);
+                builder.WithKernel(kernelOptions, step.KernelOptions.UseRandom ? new RandomServiceSelector() : null);
+
                 if (mcpFunctions != null)
                 {
                     foreach (var func in mcpFunctions)
                     {
-
-                        var functionName = func.Key.Replace("-", "_");
-
+                        var functionName = func.Key.Replace("-", "_", StringComparison.Ordinal);
                         builder.GetKernelBuilder().Plugins.AddFromFunctions(functionName, func.Value);
                     }
                 }
-                 
-                if (step.KernelOptions.Plugins != default && step.KernelOptions.Plugins.Any())
-                {
-                    foreach (var pType in step.KernelOptions.Plugins)
-                    {
-                        var pluginInstance = ResolveFromDiByTypeName(scope.ServiceProvider, pType);
 
+                if (step.KernelOptions.Plugins.Any())
+                {
+                    foreach (var pluginType in step.KernelOptions.Plugins)
+                    {
+                        var pluginInstance = ResolveFromDiByTypeName(scope.ServiceProvider, pluginType);
                         builder.WithPlugin(pluginInstance);
                     }
                 }
 
                 builder.AttachKernel();
 
-                if (step.Filters != null && step.Filters.Any())
+                if (step.Filters.Any())
                 {
-                    foreach (var fi in step.Filters)
+                    foreach (var filter in step.Filters)
                     {
-                        var filterObj = ResolveFromDiByTypeName(scope.ServiceProvider, fi.Type) as IMessageFilter;
-                        builder.AddFilter(filterObj!);
+                        var filterObj = ResolveFromDiByTypeName(scope.ServiceProvider, filter.Type) as IMessageFilter
+                            ?? throw new InvalidOperationException($"Resolved filter '{filter.Type}' does not implement {nameof(IMessageFilter)}.");
+
+                        builder.AddFilter(filterObj);
                     }
                 }
 
-                if (step.Workers != default && step.Workers.Any())
+                if (step.Workers.Any())
                 {
-                    foreach (var w in step.Workers)
+                    foreach (var worker in step.Workers)
                     {
-                        var workerObj = scope.ServiceProvider.GetRequiredService(Type.GetType(w.Type
-                            )!) as ISerinaWorker;
+                        var workerObj = ResolveFromDiByTypeName(scope.ServiceProvider, worker.Type) as ISerinaWorker
+                            ?? throw new InvalidOperationException($"Resolved worker '{worker.Type}' does not implement {nameof(ISerinaWorker)}.");
 
                         builder.AddWorker(workerObj);
                     }
                 }
 
-                if (step.Reducers != default && step.Reducers.Any())
+                if (step.Reducers.Any())
                 {
                     foreach (var reducer in step.Reducers)
                     {
-                        var reducerObj = ResolveFromDiByTypeName(scope.ServiceProvider, reducer) as ISerinaReducer;
+                        var reducerObj = ResolveFromDiByTypeName(scope.ServiceProvider, reducer) as ISerinaReducer
+                            ?? throw new InvalidOperationException($"Resolved reducer '{reducer}' does not implement {nameof(ISerinaReducer)}.");
 
                         builder.AddReducer(reducerObj);
                     }
@@ -110,7 +120,7 @@ namespace Serina.Semantic.Ai.Pipelines.Options
                 }
             }
 
-            if (config.Name != default)
+            if (!string.IsNullOrWhiteSpace(config.Name))
             {
                 builder.WithName(config.Name);
             }
@@ -118,70 +128,74 @@ namespace Serina.Semantic.Ai.Pipelines.Options
             return builder.Build();
         }
 
-
-        public static object ResolveFromDiByTypeName(
-    IServiceProvider serviceProvider,
-    string typeName)
+        public static object ResolveFromDiByTypeName(IServiceProvider serviceProvider, string typeName)
         {
-            if (string.IsNullOrWhiteSpace(typeName))
-                throw new ArgumentException("Type name is empty", nameof(typeName));
+            ArgumentException.ThrowIfNullOrWhiteSpace(typeName);
 
-            // 1. Найти Type по строке (во всех загруженных assembly)
-            var targetType = AppDomain.CurrentDomain
-                .GetAssemblies()
-                .SelectMany(a =>
-                {
-                    try { return a.GetTypes(); }
-                    catch (ReflectionTypeLoadException e)
-                    {
-                        return e.Types.Where(t => t != null)!;
-                    }
-                })
-                .FirstOrDefault(t =>
-                    t.FullName == typeName ||
-                    t.Name == typeName);
+            var targetType = ResolveType(typeName);
 
-            if (targetType == null)
-                throw new InvalidOperationException($"Type not found: {typeName}");
-
-            // 2. Попытка получить напрямую из DI
             var service = serviceProvider.GetService(targetType);
             if (service != null)
-                return service;
-
-            // 3. Если это интерфейс — ищем его реализацию в DI
-            if (targetType.IsInterface || targetType.IsAbstract)
             {
-                var candidates = AppDomain.CurrentDomain
-                    .GetAssemblies()
-                    .SelectMany(a =>
-                    {
-                        try { return a.GetTypes(); }
-                        catch (ReflectionTypeLoadException e)
-                        {
-                            return e.Types.Where(t => t != null)!;
-                        }
-                    })
-                    .Where(t =>
-                        !t.IsAbstract &&
-                        targetType.IsAssignableFrom(t))
-                    .ToList();
-
-                foreach (var impl in candidates)
-                {
-                    var resolved = serviceProvider.GetService(impl);
-                    if (resolved != null)
-                        return resolved;
-                }
-
-                throw new InvalidOperationException(
-                    $"No registered implementation found in DI for {typeName}");
+                return service;
             }
 
-            // 4. Последний шанс — создать через ActivatorUtilities
+            if (targetType.IsInterface || targetType.IsAbstract)
+            {
+                var candidates = GetLoadableTypes()
+                    .Where(t => !t.IsAbstract && targetType.IsAssignableFrom(t))
+                    .ToList();
+
+                foreach (var implementationType in candidates)
+                {
+                    var resolved = serviceProvider.GetService(implementationType);
+                    if (resolved != null)
+                    {
+                        return resolved;
+                    }
+                }
+
+                throw new InvalidOperationException($"No registered implementation found in DI for {typeName}.");
+            }
+
             return ActivatorUtilities.CreateInstance(serviceProvider, targetType);
         }
 
+        private static Type ResolveType(string typeName)
+        {
+            var directType = Type.GetType(typeName, throwOnError: false);
+            if (directType != null)
+            {
+                return directType;
+            }
 
+            var targetType = GetLoadableTypes().FirstOrDefault(t =>
+                string.Equals(t.FullName, typeName, StringComparison.Ordinal) ||
+                string.Equals(t.Name, typeName, StringComparison.Ordinal));
+
+            if (targetType != null)
+            {
+                return targetType;
+            }
+
+            throw new InvalidOperationException($"Type not found: {typeName}");
+        }
+
+        private static IEnumerable<Type> GetLoadableTypes()
+        {
+            return AppDomain.CurrentDomain
+                .GetAssemblies()
+                .SelectMany(assembly =>
+                {
+                    try
+                    {
+                        return assembly.GetTypes();
+                    }
+                    catch (ReflectionTypeLoadException exception)
+                    {
+                        return exception.Types.OfType<Type>();
+                    }
+                });
+        }
     }
 }

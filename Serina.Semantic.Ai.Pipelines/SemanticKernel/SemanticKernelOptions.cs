@@ -15,15 +15,15 @@
 
     public sealed class SemanticModelOption
     {
-        public string Name { get; set; }
+        public string Name { get; set; } = string.Empty;
 
-        public string Endpoint { get; set; }
+        public string Endpoint { get; set; } = string.Empty;
 
-        public string FallbackEndpoint { get; set; }
+        public string FallbackEndpoint { get; set; } = string.Empty;
 
-        public string Key { get; set; }
+        public string Key { get; set; } = string.Empty;
 
-        public string Tag { get; set; }
+        public string Tag { get; set; } = string.Empty;
 
         public int EngineType { get; set; } = 0;
 
