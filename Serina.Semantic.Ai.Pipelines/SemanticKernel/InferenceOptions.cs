@@ -56,7 +56,11 @@ namespace Serina.Semantic.Ai.Pipelines.SemanticKernel
                 ChatSystemPrompt = ChatSystemPrompt,
                 TokenSelectionBiases = TokenSelectionBiases,
                 ToolCallBehavior = EnableFunctions ? ToolCallBehavior.AutoInvokeKernelFunctions : null,
-                FunctionChoiceBehavior = AutoFunctions ? FunctionChoiceBehavior.Auto() : null,
+                FunctionChoiceBehavior = AutoFunctions ? FunctionChoiceBehavior.Auto(options: new FunctionChoiceBehaviorOptions
+                {
+                    AllowConcurrentInvocation = true,
+                    AllowParallelCalls = true
+                }) : null,
             };
         }
     }

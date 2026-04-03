@@ -6,11 +6,11 @@ namespace Serina.Semantic.Ai.Pipelines.Options
     {
         public Guid Id { get; set; } = Guid.NewGuid();
 
-        public DateTime Created { get; set; } = DateTime.Now;
+        public DateTime Created { get; set; } = DateTime.UtcNow;
 
-        public string Name { get; set; }
+        public string Name { get; set; } = string.Empty;
 
-        public Pipeline Config { get; set; }
+        public Pipeline Config { get; set; } = new();
 
 
     }

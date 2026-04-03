@@ -10,8 +10,7 @@ namespace Serina.Semantic.Ai.Pipelines.Utils
         }         
 
         public static GroupChatBuilder New { get { return new GroupChatBuilder(); } }
-        private readonly List<Transition> transitions = new List<Transition>(); 
-        private readonly Graph graph;  
+        private readonly List<Transition> transitions = new List<Transition>();
 
         public GroupChatBuilder AddTransition(Transition transition)
         {

@@ -15,6 +15,16 @@ namespace Serina.Semantic.Ai.Pipelines.SemanticKernel.Cache
         /// Metadata key in function result for cache record id, which is used to overwrite previously cached response.
         /// </summary>
         protected const string RecordIdKey = "CacheRecordId";
+
+        protected static async Task<T?> FirstOrDefaultAsync<T>(IAsyncEnumerable<T> source, CancellationToken cancellationToken = default)
+        {
+            await foreach (var item in source.WithCancellation(cancellationToken))
+            {
+                return item;
+            }
+
+            return default;
+        }
     }
 
     /// <summary>
@@ -32,11 +42,11 @@ namespace Serina.Semantic.Ai.Pipelines.SemanticKernel.Cache
             var prompt = context.RenderedPrompt!;
 
             // Search for similar prompts in cache with provided similarity/relevance score
-            var searchResult = await semanticTextMemory.SearchAsync(
+            var searchResult = await FirstOrDefaultAsync(semanticTextMemory.SearchAsync(
                 CollectionName,
                 prompt,
                 limit: 1,
-                minRelevanceScore: SimilarityScore).FirstOrDefaultAsync();
+                minRelevanceScore: SimilarityScore));
 
             // If result exists, return it.
             if (searchResult is not null)

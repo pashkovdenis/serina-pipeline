@@ -22,8 +22,6 @@ namespace Serina.Semantic.Ai.Pipelines.Steps
 
         private double Temperature = .5d;
 
-        private int MaxSentences = 10;
-
         public string DefaultSummarizationPrompt =
        $@"
         Provide a concise and complete summarization of the entire dialog that does not exceed 10 sentences
@@ -54,11 +52,13 @@ namespace Serina.Semantic.Ai.Pipelines.Steps
 
         public override async ValueTask<PipelineContext> ExecuteStepAsync(PipelineContext context, CancellationToken token)
         {
-            var chatService = _kernel.GetRequiredService<IChatCompletionService>();
+            var kernel = GetKernel();
+            var chatService = kernel.GetRequiredService<IChatCompletionService>();
+            var request = context.RequestMessage ?? throw new InvalidOperationException("Pipeline context must contain a request message.");
 
             await base.ExecuteStepAsync(context, token);
 
-            var paragrpahs = TextChunker.SplitPlainTextLines(context.RequestMessage.GetLastMessage()
+            var paragrpahs = TextChunker.SplitPlainTextLines(request.GetLastMessage()
                 , MaxTokensPerParagpraph).Take(MaxNumberOfParagraphs);
 
             var overallSummary = "";
@@ -77,7 +77,7 @@ namespace Serina.Semantic.Ai.Pipelines.Steps
                 var message = await chatService.GetChatMessageContentAsync(chatHistory, new OpenAIPromptExecutionSettings
                 {
                     Temperature = Temperature
-                }, kernel: _kernel);
+                }, kernel: kernel);
 
                 overallSummary = message.ToString();
 

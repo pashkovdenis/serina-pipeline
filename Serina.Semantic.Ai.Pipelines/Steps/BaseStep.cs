@@ -1,4 +1,4 @@
-﻿using Microsoft.KernelMemory.DataFormats;
+using Microsoft.KernelMemory.DataFormats;
 using Microsoft.SemanticKernel;
 using Microsoft.SemanticKernel.ChatCompletion;
 using Serina.Semantic.Ai.Pipelines.Enumerations;
@@ -7,36 +7,43 @@ using Serina.Semantic.Ai.Pipelines.Models;
 using Serina.Semantic.Ai.Pipelines.SemanticKernel;
 using Serina.Semantic.Ai.Pipelines.ValueObject;
 
-#pragma warning disable SKEXP0001  
-#pragma warning disable SKEXP0050 
-#pragma warning disable SKEXP0070 
+#pragma warning disable SKEXP0001
+#pragma warning disable SKEXP0050
+#pragma warning disable SKEXP0070
+
 namespace Serina.Semantic.Ai.Pipelines.Steps
 {
     public abstract class BaseStep
     {
-        protected Kernel _kernel;
-        protected KernelPlugin _prompts;
-        protected List<IMessageFilter> _filters = new List<IMessageFilter>();
-        protected IPipelineStep _next;
+        protected Kernel? _kernel;
+        protected KernelPlugin? _prompts;
+        protected readonly List<IMessageFilter> _filters = new();
+        protected IPipelineStep? _next;
         protected int _limit;
-
-        protected InferenceOptions _inferenceOptions;
-
-        protected List<ISerinaReducer> _reducers = new List<ISerinaReducer>();
-        protected List<ISerinaWorker> _workers = new List<ISerinaWorker>();
+        protected InferenceOptions? _inferenceOptions;
+        protected readonly List<ISerinaReducer> _reducers = new();
+        protected readonly List<ISerinaWorker> _workers = new();
 
         public virtual void AcceptKernel(Kernel kernel)
         {
-            _kernel = kernel;
+            _kernel = kernel ?? throw new ArgumentNullException(nameof(kernel));
         }
 
-        public virtual Kernel GetKernel() => _kernel;
+        public virtual Kernel GetKernel() => _kernel ?? throw new InvalidOperationException("Kernel was not attached to the pipeline step.");
 
-        public virtual void AddOptions(InferenceOptions options) => _inferenceOptions = options;
+        public virtual void AddOptions(InferenceOptions options) => _inferenceOptions = options ?? throw new ArgumentNullException(nameof(options));
 
-        public virtual void AddReducer(ISerinaReducer reducer) => _reducers.Add(reducer);
+        public virtual void AddReducer(ISerinaReducer reducer)
+        {
+            ArgumentNullException.ThrowIfNull(reducer);
+            _reducers.Add(reducer);
+        }
 
-        public virtual void AddMessageFilter(IMessageFilter filter) => _filters.Add(filter);
+        public virtual void AddMessageFilter(IMessageFilter filter)
+        {
+            ArgumentNullException.ThrowIfNull(filter);
+            _filters.Add(filter);
+        }
 
         public virtual ValueTask ConfigureAsync(Action<IPipelineStep> config)
         {
@@ -47,7 +54,11 @@ namespace Serina.Semantic.Ai.Pipelines.Steps
         {
         }
 
-        public void AddWorker(ISerinaWorker worker) => _workers.Add(worker);
+        public void AddWorker(ISerinaWorker worker)
+        {
+            ArgumentNullException.ThrowIfNull(worker);
+            _workers.Add(worker);
+        }
 
         public virtual void SetLimitInSeconds(int limit)
         {
@@ -56,175 +67,184 @@ namespace Serina.Semantic.Ai.Pipelines.Steps
 
         public virtual void AddMessage(string message, MessageRole role, ChatHistory chatHistory)
         {
-            if (role == MessageRole.Bot)
-                chatHistory.AddAssistantMessage(message);
+            ArgumentNullException.ThrowIfNull(chatHistory);
 
-            if (role == MessageRole.User)
-                chatHistory.AddUserMessage(message);
+            switch (role)
+            {
+                case MessageRole.Bot:
+                    chatHistory.AddAssistantMessage(message ?? string.Empty);
+                    break;
 
-            if (role == MessageRole.System)
-                chatHistory.AddSystemMessage(message);
+                case MessageRole.User:
+                    chatHistory.AddUserMessage(message ?? string.Empty);
+                    break;
+
+                case MessageRole.System:
+                    chatHistory.AddSystemMessage(message ?? string.Empty);
+                    break;
+            }
         }
 
         public virtual async ValueTask<ChatHistory> ExecuteReduceAsync(
-            PipelineContext context, 
-            ChatHistory original, 
+            PipelineContext context,
+            ChatHistory original,
             IChatCompletionService chatService)
         {
-            ChatHistory chatHistory = null;
-    
+            ArgumentNullException.ThrowIfNull(context);
+            ArgumentNullException.ThrowIfNull(original);
+            ArgumentNullException.ThrowIfNull(chatService);
 
-            // Execute reducers 
-            if (_reducers.Any())
+            var chatHistory = original;
+
+            foreach (var reducer in _reducers)
             {
-                foreach (var reducer in _reducers)
-                {
-                    chatHistory = await reducer.ReduceHistory(context, chatHistory ?? original, chatService);
-                }
+                chatHistory = await reducer.ReduceHistory(context, chatHistory, chatService) ?? chatHistory;
             }
 
-
-
-
-            return chatHistory ?? original;
+            return chatHistory;
         }
 
-        public RequestMessage[] ConvertToRequestMessages(
-        ChatHistory chatHistory,
-        Guid chatId)
-            {
-                return chatHistory
-                    .Select(m =>
+        public RequestMessage[] ConvertToRequestMessages(ChatHistory chatHistory, Guid chatId)
+        {
+            ArgumentNullException.ThrowIfNull(chatHistory);
+
+            return chatHistory
+                .Select(m =>
+                {
+                    var role = m.Role.Label switch
                     {
-                        var role = m.Role.Label switch
-                        {
-                            "system" => MessageRole.System,
-                            "user" => MessageRole.User,
-                            "assistant" => MessageRole.Bot,
-                            _ => MessageRole.User
-                        };
+                        "system" => MessageRole.System,
+                        "user" => MessageRole.User,
+                        "assistant" => MessageRole.Bot,
+                        _ => MessageRole.User
+                    };
 
-                        return new RequestMessage(
-                            m.Content ?? string.Empty,
-                            role,
-                            chatId);
-                    })
-                    .ToArray();
-            }
+                    return new RequestMessage(
+                        m.Content ?? string.Empty,
+                        role,
+                        chatId);
+                })
+                .ToArray();
+        }
 
-        public virtual void SetNext(IPipelineStep step) => _next = step;
+        public virtual void SetNext(IPipelineStep step)
+        {
+            _next = step ?? throw new ArgumentNullException(nameof(step));
+        }
 
         public virtual async ValueTask<PipelineContext> ExecuteStepAsync(PipelineContext context, CancellationToken token)
         {
+            ArgumentNullException.ThrowIfNull(context);
+
+            var request = context.RequestMessage ?? throw new InvalidOperationException("Pipeline context must contain a request message.");
+
             if (_limit > 0)
-                await Task.Delay(_limit, token);
-
-            if (!_filters.Any())
-                return context;
-
-            foreach (var filter in _filters)
             {
-                var request = context.RequestMessage;
+                await Task.Delay(_limit, token);
+            }
 
+            if (_filters.Any())
+            {
                 if (!string.IsNullOrWhiteSpace(request.Content))
                 {
-                    var filtered = await filter.FilterAsync(request.Content);
-                    context.RequestMessage = request.WithContent(filtered);
+                    foreach (var filter in _filters)
+                    {
+                        request = request.WithContent(await filter.FilterAsync(request.Content));
+                    }
                 }
                 else if (request.History is { Length: > 0 })
                 {
-                    var updatedHistory = new List<RequestMessage>();
-
-                    foreach (var msg in request.History)
+                    foreach (var filter in _filters)
                     {
-                        if (msg.Role == MessageRole.User)
-                        {
-                            var filtered = await filter.FilterAsync(msg.Content);
-                            updatedHistory.Add(msg.WithContent(filtered));
-                        }
-                        else
-                        {
-                            updatedHistory.Add(msg);
-                        }
-                    }
+                        var updatedHistory = new List<RequestMessage>(request.History.Length);
 
-                    context.RequestMessage = request with { History = updatedHistory.ToArray() };
+                        foreach (var msg in request.History)
+                        {
+                            if (msg.Role == MessageRole.User)
+                            {
+                                var filtered = await filter.FilterAsync(msg.Content);
+                                updatedHistory.Add(msg.WithContent(filtered));
+                            }
+                            else
+                            {
+                                updatedHistory.Add(msg);
+                            }
+                        }
+
+                        request = request with { History = updatedHistory.ToArray() };
+                    }
                 }
+
+                context.RequestMessage = request;
             }
 
-            if (_workers.Any())
+            foreach (var worker in _workers)
             {
-                foreach (var worker in _workers)
-                {
-                    await worker.TickAsync(context);
-                }
-
+                await worker.TickAsync(context);
             }
 
             return context;
         }
 
-
-        /// <summary>
-        /// Prepare ChatHistory 
-        /// </summary>
-        /// <param name="context"></param>
-        /// <returns></returns>
-        public virtual async ValueTask PrepareHistoryAsync(PipelineContext context)
+        public virtual ValueTask PrepareHistoryAsync(PipelineContext context)
         {
+            ArgumentNullException.ThrowIfNull(context);
 
+            var request = context.RequestMessage ?? throw new InvalidOperationException("Pipeline context must contain a request message.");
             context.ChatHistory = new ChatHistory();
 
-            if (context.RequestMessage.History != null && context.RequestMessage.History.Any())
+            if (request.History != null && request.History.Any())
             {
-                AddMessage(context, context.ChatHistory); 
-            
-            } else
+                AddMessage(context, context.ChatHistory);
+            }
+            else
             {
-
-                AddMessage(context.RequestMessage.Content, MessageRole.User, context.ChatHistory);
-
+                AddMessage(request.Content ?? string.Empty, MessageRole.User, request.Payload, context.ChatHistory);
             }
 
+            return ValueTask.CompletedTask;
         }
 
         private void AddMessage(PipelineContext context, ChatHistory chatHistory)
         {
-            foreach (var h in context.RequestMessage.History)
+            foreach (var message in context.RequestMessage.History ?? Array.Empty<RequestMessage>())
             {
-                AddMessage(h.Content, h.Role, h.Payload, chatHistory);
+                AddMessage(message.Content, message.Role, message.Payload, chatHistory);
             }
         }
 
-        private void AddMessage(string message, MessageRole role, MessagePayload payload = null, ChatHistory chatHistory = null)
+        private void AddMessage(string message, MessageRole role, MessagePayload? payload = null, ChatHistory? chatHistory = null)
         {
+            ArgumentNullException.ThrowIfNull(chatHistory);
+
+            var content = message ?? string.Empty;
+
             switch (role)
             {
                 case MessageRole.Bot:
-                    chatHistory.AddAssistantMessage(message);
+                    chatHistory.AddAssistantMessage(content);
                     break;
 
                 case MessageRole.User:
-
-                    if (payload?.Type == PayloadType.File)
+                    if (payload?.Type == PayloadType.File && !string.IsNullOrWhiteSpace(payload.Uri))
                     {
-                        message += $"\n\n[File attached: {payload.Uri}]";   
+                        content += $"\n\n[File attached: {payload.Uri}]";
                     }
 
-                    var userMessage = new ChatMessageContentItemCollection { new TextContent(message ) };
+                    var userMessage = new ChatMessageContentItemCollection { new TextContent(content) };
 
-                    if (payload?.Type == PayloadType.Image)
+                    if (payload?.Type == PayloadType.Image && !string.IsNullOrWhiteSpace(payload.Uri))
+                    {
                         userMessage.Add(new ImageContent(payload.Uri));
- 
+                    }
 
                     chatHistory.AddUserMessage(userMessage);
                     break;
 
                 case MessageRole.System:
-                    chatHistory.AddSystemMessage(message);
+                    chatHistory.AddSystemMessage(content);
                     break;
             }
         }
-
     }
 }

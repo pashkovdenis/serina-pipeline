@@ -6,11 +6,11 @@ namespace Serina.Semantic.Ai.Pipelines.Models
     {
         public Guid Id { get; set; } = Guid.NewGuid();
 
-        public List<ContextAttributes> Attributes { get; set; } = new List<ContextAttributes>();
+        public List<ContextAttributes> Attributes { get; set; } = new();
 
-        public RequestMessage RequestMessage { get; set; } 
+        public RequestMessage RequestMessage { get; set; } = default!;
 
-        public MessageResponse Response { get; set; }
+        public MessageResponse Response { get; set; } = default!;
 
         public bool EnableFunctions { get; set; }
 
@@ -27,9 +27,9 @@ namespace Serina.Semantic.Ai.Pipelines.Models
     /// </summary>
     public sealed class ContextAttributes
     {
-        public string Key { get; set; }
+        public string Key { get; set; } = string.Empty;
 
-        public string Value { get; set; }
+        public string Value { get; set; } = string.Empty;
 
         public override string ToString() => $"{Key} => {Value}";
     }
