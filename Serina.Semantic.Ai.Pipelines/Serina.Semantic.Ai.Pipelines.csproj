@@ -33,30 +33,30 @@
 
   
   <ItemGroup>
-    <PackageReference Include="AutoGen" Version="0.2.0" />
-    <PackageReference Include="Microsoft.Extensions.Http.Polly" Version="9.0.1" />
-    <PackageReference Include="Microsoft.Extensions.Http.Resilience" Version="9.1.0" />
-    <PackageReference Include="Microsoft.KernelMemory.AI.AzureOpenAI" Version="0.95.241216.2" />
-    <PackageReference Include="Microsoft.KernelMemory.AI.Ollama" Version="0.94.241201.1" />
-    <PackageReference Include="Microsoft.KernelMemory.Core" Version="0.94.241201.1" />
-    <PackageReference Include="Microsoft.KernelMemory.MemoryDb.Qdrant" Version="0.94.241201.1" />
-    <PackageReference Include="Microsoft.KernelMemory.SemanticKernelPlugin" Version="0.94.241201.1" />
-    <PackageReference Include="Microsoft.SemanticKernel" Version="$(SkStableVersion)" />
-    <PackageReference Include="Microsoft.SemanticKernel.Connectors.Ollama" Version="$(SkAlphaVersion)" />
-    <PackageReference Include="Microsoft.SemanticKernel.Connectors.OpenAI" Version="$(SkStableVersion)" />
-    <PackageReference Include="Microsoft.SemanticKernel.Core" Version="$(SkStableVersion)" />
-    <PackageReference Include="Microsoft.SemanticKernel.Agents.Abstractions" Version="$(SkStableVersion)" />
-    <PackageReference Include="Microsoft.SemanticKernel.Agents.Core" Version="$(SkStableVersion)" />
-    <PackageReference Include="Microsoft.SemanticKernel.Plugins.Memory" Version="$(SkAlphaVersion)" />
-    <PackageReference Include="Microsoft.SemanticKernel.PromptTemplates.Handlebars" Version="$(SkStableVersion)" />
-    <PackageReference Include="Serilog" Version="4.3.0" />
-    <PackageReference Include="Serilog.Extensions.Hosting" Version="9.0.0" />
-    <PackageReference Include="Serilog.Extensions.Logging" Version="9.0.2" />
-    <PackageReference Include="Serilog.Settings.Configuration" Version="9.0.0" />
-    <PackageReference Include="Serilog.Sinks.Console" Version="6.0.0" />
-    <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
-    <PackageReference Include="SharpToken" Version="2.0.4" />
-    <PackageReference Include="TiktokenSharp" Version="1.1.7" />
+    <PackageReference Include="AutoGen" Version="0.2.3" />
+    <PackageReference Include="Microsoft.Extensions.Http.Polly" Version="11.0.0-preview.2.26159.112" />
+    <PackageReference Include="Microsoft.Extensions.Http.Resilience" Version="10.4.0" />
+    <PackageReference Include="Microsoft.KernelMemory.AI.AzureOpenAI" Version="0.98.250508.3" />
+    <PackageReference Include="Microsoft.KernelMemory.AI.Ollama" Version="0.98.250508.3" />
+    <PackageReference Include="Microsoft.KernelMemory.Core" Version="0.98.250508.3" />
+    <PackageReference Include="Microsoft.KernelMemory.MemoryDb.Qdrant" Version="0.98.250508.3" />
+    <PackageReference Include="Microsoft.KernelMemory.SemanticKernelPlugin" Version="0.98.250508.3" />
+    <PackageReference Include="Microsoft.SemanticKernel" Version="1.74.0" />
+    <PackageReference Include="Microsoft.SemanticKernel.Connectors.Ollama" Version="1.74.0-alpha" />
+    <PackageReference Include="Microsoft.SemanticKernel.Connectors.OpenAI" Version="1.74.0" />
+    <PackageReference Include="Microsoft.SemanticKernel.Core" Version="1.74.0" />
+    <PackageReference Include="Microsoft.SemanticKernel.Agents.Abstractions" Version="1.74.0" />
+    <PackageReference Include="Microsoft.SemanticKernel.Agents.Core" Version="1.74.0" />
+    <PackageReference Include="Microsoft.SemanticKernel.Plugins.Memory" Version="1.74.0-alpha" />
+    <PackageReference Include="Microsoft.SemanticKernel.PromptTemplates.Handlebars" Version="1.74.0" />
+    <PackageReference Include="Serilog" Version="4.3.2-dev-02419" />
+    <PackageReference Include="Serilog.Extensions.Hosting" Version="10.0.0" />
+    <PackageReference Include="Serilog.Extensions.Logging" Version="10.0.0" />
+    <PackageReference Include="Serilog.Settings.Configuration" Version="10.0.1-dev-02330" />
+    <PackageReference Include="Serilog.Sinks.Console" Version="6.1.1" />
+    <PackageReference Include="Serilog.Sinks.File" Version="8.0.0-nblumhardt-02322" />
+    <PackageReference Include="SharpToken" Version="2.0.6" />
+    <PackageReference Include="TiktokenSharp" Version="1.2.1" />
   </ItemGroup>
 
   <ItemGroup>
